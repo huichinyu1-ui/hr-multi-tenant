@@ -160,6 +160,13 @@ exports.calculatePayroll = async (req, res) => {
         
         // 僅當金額不為 0 時才加入明細 (基本薪資在後面單獨處理)
         if (item.code !== 'base' && amount !== 0) {
+          // 公式有引用 {absent_hours}（曠職類扣款）時，備註自動帶入時數，格式同請假扣薪
+          let itemNote = "";
+          const noteFormula = (override && override.custom_formula) ? override.custom_formula : item.formula_expr;
+          if (item.calc_type === 'FORMULA' && noteFormula && /\{\s*absent_hours\s*\}/.test(noteFormula) && (pool.absent_hours || 0) > 0) {
+            itemNote = `時數: ${pool.absent_hours}h`;
+          }
+
           if (item.type === 'ADDITION') total_addition += amount;
           else if (item.type === 'DEDUCTION') total_deduction += amount;
           
@@ -168,7 +175,7 @@ exports.calculatePayroll = async (req, res) => {
             item_name: item.name,
             amount: amount,
             type: item.type,
-            note: "" // 試算時預設備註為空，不帶入公式定義的內部備註
+            note: itemNote // 預設為空（不帶入公式定義的內部備註）；曠職類項目自動帶入時數
           });
         }
       };
