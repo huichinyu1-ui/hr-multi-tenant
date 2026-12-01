@@ -1,5 +1,6 @@
 // 移除全域 prisma
 const { writeAuditLog, writeAuditLogBatch } = require('../services/auditService');
+const { loadWorkdayMap, loadWorkdayMapForRequests, workdayHoursBetween } = require('../utils/leaveHours');
 
 // Leave Types
 exports.getLeaveTypes = async (req, res) => {
@@ -159,6 +160,9 @@ exports.getLeaveRequests = async (req, res) => {
       orderBy: { id: 'desc' }
     });
 
+    // 跨天請假只計算行事曆工作日
+    const wdMap = await loadWorkdayMapForRequests(req.db, requests);
+
     const enrichedRequests = requests.map(req => {
       try {
         const [sYear, sMonth, sDay] = req.start_date.split('-').map(Number);
@@ -176,7 +180,7 @@ exports.getLeaveRequests = async (req, res) => {
           let h = (eMin - sMin) / 60;
           hours = h >= 9 ? 8 : (h > 4 ? h - 1 : h);
         } else {
-          hours = (diffDays + 1) * 8;
+          hours = workdayHoursBetween(req.start_date, req.end_date, wdMap);
         }
         
         const finalDays = isNaN(hours) ? 0 : hours / 8;
@@ -352,6 +356,9 @@ exports.getLeaveQuotas = async (req, res) => {
       include: { employee: true, leaveType: true }
     });
 
+    // 跨天請假只計算行事曆工作日（一次載入前後一年）
+    const quotaWdMap = await loadWorkdayMap(req.db, `${parseInt(targetYear) - 1}-01-01`, `${parseInt(targetYear) + 1}-12-31`);
+
     // 計算已使用小時 (APPROVED 狀態)
     const summary = await Promise.all(quotas.map(async (q) => {
       let requestWhere = {
@@ -395,8 +402,8 @@ exports.getLeaveQuotas = async (req, res) => {
           else if (h > 4 && h < 9) h = h - 1; // 假設中間有休息
           usedHours += h;
         } else {
-          // 跨天：每天 8 小時
-          usedHours += (diffDays + 1) * 8;
+          // 跨天：只計算工作日，每天 8 小時
+          usedHours += workdayHoursBetween(r.start_date, r.end_date, quotaWdMap);
         }
       });
 
@@ -585,7 +592,7 @@ exports.exportLeaves = async (req, res) => {
       });
 
       const statusMap = { 'PENDING': '待審核', 'APPROVED': '核准', 'REJECTED': '未核准' };
-
+      const exportWdMap = await loadWorkdayMapForRequests(req.db, requests);
       requests.forEach(r => {
         const ns = (nameSearch && nameSearch !== 'undefined') ? nameSearch.toLowerCase() : '';
         if (ns && !r.employee?.name?.toLowerCase().includes(ns) && !r.employee?.code?.toLowerCase().includes(ns) && !r.reason?.toLowerCase().includes(ns)) return;
@@ -603,7 +610,7 @@ exports.exportLeaves = async (req, res) => {
             let h = (eMin - sMin) / 60;
             hours = h >= 9 ? 8 : (h > 4 ? h - 1 : h);
           } else {
-            hours = (diff + 1) * 8;
+            hours = workdayHoursBetween(r.start_date, r.end_date, exportWdMap);
           }
         } catch (e) { hours = 0; }
 
@@ -645,6 +652,8 @@ exports.exportLeaves = async (req, res) => {
         include: { employee: true, leaveType: true }
       });
 
+      const exportQuotaWdMap = await loadWorkdayMap(req.db, `${year - 1}-01-01`, `${year + 1}-12-31`);
+
       for (const q of quotas) {
         const ns = (nameSearch && nameSearch !== 'undefined') ? nameSearch.toLowerCase() : '';
         if (ns && !q.employee?.name?.toLowerCase().includes(ns) && !q.employee?.code?.toLowerCase().includes(ns)) continue;
@@ -675,7 +684,7 @@ exports.exportLeaves = async (req, res) => {
             const sTime = (r.start_time || '08:00').split(':'); const eTime = (r.end_time || '17:00').split(':');
             let h = (parseInt(eTime[0])*60 + parseInt(eTime[1]) - (parseInt(sTime[0])*60 + parseInt(sTime[1]))) / 60;
             usedHours += h >= 9 ? 8 : (h > 4 ? h - 1 : h);
-          } else usedHours += (diff + 1) * 8;
+          } else usedHours += workdayHoursBetween(r.start_date, r.end_date, exportQuotaWdMap);
         });
 
         sheet.addRow({
@@ -922,6 +931,9 @@ exports.carryOverQuotas = async (req, res) => {
     const operations = [];
     let count = 0;
 
+    // 跨天請假只計算行事曆工作日
+    const carryWdMap = await loadWorkdayMap(req.db, `${parseInt(sourceYear)}-01-01`, `${parseInt(sourceYear) + 1}-12-31`);
+
     for (const q of sourceQuotas) {
       const requests = await req.db.leaveRequest.findMany({
         where: {
@@ -948,7 +960,7 @@ exports.carryOverQuotas = async (req, res) => {
           else if (h > 4 && h < 9) h = h - 1; 
           usedHours += h;
         } else {
-          usedHours += (diffDays + 1) * 8;
+          usedHours += workdayHoursBetween(r.start_date, r.end_date, carryWdMap);
         }
       });
 

@@ -1,4 +1,5 @@
 // 移除全域 prisma，由外部傳入
+const { loadWorkdayMapForRequests, workdayHoursBetween } = require('../utils/leaveHours');
 
 /**
  * 將 "HH:MM" 格式轉換成當天的分鐘數，方便比較
@@ -403,6 +404,9 @@ class AttendanceMatcher {
       })
     ]);
 
+    // 跨天請假只計算行事曆工作日
+    const leaveWdMap = await loadWorkdayMapForRequests(prisma, allLeaveRequests);
+
     // 建立 Map 加速查找
     const dailyByEmp = new Map();
     allDailyRecords.forEach(r => {
@@ -487,7 +491,7 @@ class AttendanceMatcher {
             const h = (eMin - sMin) / 60;
             hours = h >= 9 ? 8 : (h > 4 ? h - 1 : h);
           } else {
-            hours = (diffDays + 1) * 8;
+            hours = workdayHoursBetween(lr.start_date, lr.end_date, leaveWdMap);
           }
           const roundedHours = Math.round((isNaN(hours) ? 0 : hours) * 2) / 2;
           leave_counts[`${code}_leave_hours`] = (leave_counts[`${code}_leave_hours`] || 0) + roundedHours;
@@ -561,6 +565,9 @@ class AttendanceMatcher {
         include: { workShift: true }
       })
     ]);
+
+    // 跨天請假只計算行事曆工作日
+    const leaveWdMap = await loadWorkdayMapForRequests(prisma, allLeaveRequests);
 
     // 建立 Map 加速查找
     const dailyByEmp = new Map();
@@ -647,7 +654,7 @@ class AttendanceMatcher {
             const h = (eMin - sMin) / 60;
             hours = h >= 9 ? 8 : (h > 4 ? h - 1 : h);
           } else {
-            hours = (diffDays + 1) * 8;
+            hours = workdayHoursBetween(lr.start_date, lr.end_date, leaveWdMap);
           }
           const roundedHours = Math.round((isNaN(hours) ? 0 : hours) * 2) / 2;
           leave_counts[`${code}_leave_hours`] = (leave_counts[`${code}_leave_hours`] || 0) + roundedHours;
